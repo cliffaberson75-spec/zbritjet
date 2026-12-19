@@ -240,6 +240,177 @@ def zara_produktet():
 
 
 # ---------------------------------------------------------------------------
+# Bershka, Pull&Bear (Inditex) - kategorite e zbritjeve gjenden vete sipas emrit
+# ---------------------------------------------------------------------------
+
+import re
+
+INDITEX = [
+    {"emri": "Bershka", "index": "BERSHKA_MK", "base": "https://www.bershka.com",
+     "store": 45009579, "catalog": 40259554},
+    {"emri": "Pull&Bear", "index": "PULLBEAR_MK", "base": "https://www.pullandbear.com",
+     "store": 25009479, "catalog": 20309459},
+]
+SALE_RE = re.compile(r"намал|попуст|распродаж|акциск|aкциск|sale|special price", re.I)
+JO_SALE_RE = re.compile(r"combo|mix\s*&\s*match|измешајте", re.I)
+
+
+def _grupi_nga_top(emri):
+    e = emri.upper()
+    if "ЖЕН" in e or "WOMAN" in e or "DONNA" in e:
+        return "femra"
+    if "МАЖ" in e or "MAN" in e:
+        return "meshkuj"
+    if "ДЕЦ" in e or "ДЕТ" in e or "KIDS" in e:
+        return "femije"
+    return None
+
+
+def inditex_produktet(cfg):
+    s = requests.Session()
+    s.headers.update(ZARA_HEADERS)
+    s.headers["Referer"] = f"{cfg['base']}/mk/"
+    q = "languageId=-56&appId=1"
+    api = f"{cfg['base']}/itxrest/3/catalog/store/{cfg['store']}/{cfg['catalog']}"
+    r = s.get(f"{cfg['base']}/itxrest/2/catalog/store/{cfg['store']}/{cfg['catalog']}/category?{q}&typeCatalog=1",
+              timeout=30)
+    if r.status_code != 200:
+        raise RuntimeError(f"{cfg['emri']} kategorite: HTTP {r.status_code}")
+
+    # gjej kategorite e zbritjeve (gjethet) nen FEMRA / MESHKUJ / FEMIJE
+    kategori = []
+
+    def walk(cats, grupi, ne_sale):
+        for c in cats or []:
+            emri = c.get("name") or ""
+            sale = ne_sale or (bool(SALE_RE.search(emri)) and not JO_SALE_RE.search(emri))
+            nen = c.get("subcategories") or []
+            if nen:
+                walk(nen, grupi, sale)
+            elif sale and not JO_SALE_RE.search(emri):
+                kategori.append((c["id"], grupi))
+
+    for top in r.json().get("categories") or []:
+        g = _grupi_nga_top(top.get("name") or "")
+        if g:
+            walk(top.get("subcategories"), g, False)
+
+    ids_grupi = {}
+    for cat_id, grupi in kategori:
+        rr = s.get(f"{api}/category/{cat_id}/product?{q}&showProducts=false", timeout=30)
+        if rr.status_code == 200:
+            for pid in rr.json().get("productIds") or []:
+                ids_grupi.setdefault(pid, grupi)
+        time.sleep(0.5)
+
+    dalja = []
+    ids = list(ids_grupi)
+    for i in range(0, len(ids), 30):
+        pjesa = ids[i:i + 30]
+        rr = s.get(f"{api}/productsArray?productIds={'%2C'.join(map(str, pjesa))}&{q}", timeout=30)
+        if rr.status_code != 200:
+            continue
+        for pr in rr.json().get("products") or []:
+            try:
+                c = (pr.get("bundleProductSummaries") or [pr])[0]
+                det = c.get("detail") or {}
+                colors = det.get("colors") or []
+                price = old = None
+                masat = []
+                for col in colors[:1]:
+                    for sz in col.get("sizes") or []:
+                        if sz.get("oldPrice") and sz.get("price"):
+                            price, old = float(sz["price"]) / 100, float(sz["oldPrice"]) / 100
+                        if sz.get("isBuyable"):
+                            masat.append(sz.get("name"))
+                if not price or not old:
+                    continue
+                img = None
+                for xm in det.get("xmedia") or []:
+                    for it in xm.get("xmediaItems") or []:
+                        for m in it.get("medias") or []:
+                            u = (m.get("extraInfo") or {}).get("deliveryUrl")
+                            if u and not img:
+                                img = u
+                url = f"{cfg['base']}/mk/{pr.get('productUrl')}.html" if pr.get("productUrl") else None
+                dalja.append({
+                    "objectID": str(pr["id"]),
+                    "name": pr.get("name") or c.get("name") or "",
+                    "regular_price": old,
+                    "final_price": price,
+                    "currency": "MKD",
+                    "url": url,
+                    "photos": {"categoryPhoto": img},
+                    "sizes": [m for m in masat if m],
+                    "_grupi": ids_grupi.get(pr["id"]) or ids_grupi.get(str(pr["id"])),
+                })
+            except (KeyError, TypeError, ValueError, IndexError):
+                continue
+        time.sleep(1)
+    print(f"{cfg['emri']}: {len(kategori)} kategori zbritjesh u gjetën")
+    return dalja
+
+
+# ---------------------------------------------------------------------------
+# New Yorker (katalogu per Maqedonine - shitet vetem ne dyqane)
+# ---------------------------------------------------------------------------
+
+NY_API = "https://api.newyorker.de/csp/products/public/query"
+
+
+def newyorker_produktet():
+    s = requests.Session()
+    s.headers.update({"User-Agent": ZARA_HEADERS["User-Agent"], "Accept": "application/json",
+                      "Origin": "https://www.newyorker.de", "Referer": "https://www.newyorker.de/"})
+    dalja, pare = [], set()
+    for gender, grupi in (("FEMALE", "femra"), ("MALE", "meshkuj")):
+        offset = 0
+        while True:
+            r = s.get(NY_API, params={"limit": 100, "offset": offset, "filters[country]": "mk",
+                                      "filters[gender]": gender, "filters[sale]": "true"}, timeout=30)
+            if r.status_code != 200:
+                raise RuntimeError(f"New Yorker: HTTP {r.status_code}")
+            j = r.json()
+            items = j.get("items") or []
+            for it in items:
+                emri = ""
+                for d in it.get("descriptions") or []:
+                    if d.get("language") == "EN":
+                        emri = d.get("description") or ""
+                for v in it.get("variants") or []:
+                    try:
+                        orig, cur = float(v["original_price"]), float(v["current_price"])
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    if not (0 < cur < orig):
+                        continue
+                    pid, vid = v.get("product_id") or it.get("id"), v.get("id")
+                    key = f"{pid}-{vid}"
+                    if key in pare:
+                        continue
+                    pare.add(key)
+                    imgs = v.get("images") or []
+                    img = (f"https://api.newyorker.de/csp/images/image/public/{imgs[0]['key']}?res=mid"
+                           if imgs and imgs[0].get("key") else None)
+                    dalja.append({
+                        "objectID": key,
+                        "name": emri,
+                        "regular_price": orig,
+                        "final_price": cur,
+                        "currency": v.get("currency") or "MKD",
+                        "url": f"https://www.newyorker.de/mk/products/detail/{pid}/{vid}",
+                        "photos": {"categoryPhoto": img},
+                        "sizes": [z.get("size_name") for z in v.get("sizes") or [] if z.get("size_name")],
+                        "_grupi": grupi,
+                    })
+            offset += len(items)
+            if not items or offset >= (j.get("totalCount") or 0):
+                break
+            time.sleep(0.5)
+    return dalja
+
+
+# ---------------------------------------------------------------------------
 # Telegram
 # ---------------------------------------------------------------------------
 
@@ -373,6 +544,9 @@ def main():
 
     burimet = [dict(m, merr=lambda m=m: merr_marken(m["index"])) for m in MARKAT]
     burimet.append({"emri": "Zara", "index": "ZARA_MK", "merr": zara_produktet})
+    for cfg in INDITEX:
+        burimet.append({"emri": cfg["emri"], "index": cfg["index"], "merr": lambda cfg=cfg: inditex_produktet(cfg)})
+    burimet.append({"emri": "New Yorker", "index": "NEWYORKER_MK", "merr": newyorker_produktet})
 
     for m in burimet:
         try:
