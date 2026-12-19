@@ -19,6 +19,7 @@ Variablat e mjedisit (GitHub Secrets):
 
 import html
 import json
+import re
 import os
 import sys
 import time
@@ -55,8 +56,20 @@ GRUPI_SIPAS_GJINISE = {
     "Девојче": "femije",
     "Момче": "femije",
 }
-GRUPET = ["femra", "meshkuj", "femije"]
-KOMANDAT = {"/femra": "femra", "/meshkuj": "meshkuj", "/femije": "femije", "/femijet": "femije"}
+GRUPET = ["femra", "meshkuj", "femije", "patika_femra", "patika_meshkuj"]
+KOMANDAT = {"/femra": "femra", "/meshkuj": "meshkuj", "/femije": "femije", "/femijet": "femije",
+            "/patikafemra": "patika_femra", "/patikameshkuj": "patika_meshkuj"}
+
+EMRAT_GRUPEVE = {"femra": "FEMRA", "meshkuj": "MESHKUJ", "femije": "FËMIJË",
+                 "patika_femra": "PATIKA FEMRA", "patika_meshkuj": "PATIKA MESHKUJ"}
+
+# Kepucet (patika, cizme, sandale...) shkojne te grupet e patikave
+KEPUCE_RE = re.compile(r"обувк|чевл|чизм|патик|сандал|папуч|shoe|footwear|trainer|sneaker|\bboots?\b|"
+                       r"ankle boot|sandal|loafer|heel|mule|ballet|slipper|clog|espadrille|moccasin|flip.?flop", re.I)
+
+
+def eshte_kepuce(teksti):
+    return bool(teksti) and "bootcut" not in teksti.lower() and bool(KEPUCE_RE.search(teksti))
 
 ZBRITJA_MIN = int(os.environ.get("ZBRITJA_MIN") or 0)  # p.sh. 30 = vetem mbi 30%
 MAX_PER_GRUP = int(os.environ.get("MAX_PER_GRUP") or 40)  # sa produkte me foto per grup ne nje kontrollim
@@ -100,6 +113,7 @@ SESSION.headers.update({
 FUSHAT = ",".join([
     "objectID", "name", "regular_price", "final_price", "sex", "url",
     "photos", "sizes", "sellable", "currency", "promotion",
+    "categories_list", "feature_set", "rms_class_name", "rms_subclass_name",
 ])
 
 
@@ -232,6 +246,7 @@ def zara_produktet():
                             "photos": {"categoryPhoto": img},
                             "sizes": [],
                             "_grupi": grupi,
+                            "_kat": f"{c.get('familyName') or ''} {c.get('subfamilyName') or ''}",
                         })
                     except (KeyError, TypeError, IndexError):
                         continue
@@ -242,8 +257,6 @@ def zara_produktet():
 # ---------------------------------------------------------------------------
 # Bershka, Pull&Bear (Inditex) - kategorite e zbritjeve gjenden vete sipas emrit
 # ---------------------------------------------------------------------------
-
-import re
 
 INDITEX = [
     {"emri": "Bershka", "index": "BERSHKA_MK", "base": "https://www.bershka.com",
@@ -402,11 +415,75 @@ def newyorker_produktet():
                         "photos": {"categoryPhoto": img},
                         "sizes": [z.get("size_name") for z in v.get("sizes") or [] if z.get("size_name")],
                         "_grupi": grupi,
+                        "_kat": it.get("maintenance_group") or "",
                     })
             offset += len(items)
             if not items or offset >= (j.get("totalCount") or 0):
                 break
             time.sleep(0.5)
+    return dalja
+
+
+# ---------------------------------------------------------------------------
+# Sport Vision, Sport Reality (vetem kepucet) - faqet listojne cmimin e vjeter dhe te ri
+# ---------------------------------------------------------------------------
+
+SPORT_DYQANE = [
+    {"emri": "Sport Vision", "index": "SPORTVISION_MK", "base": "https://www.sportvision.mk",
+     "lista": [("/mk/obuvki/maski+unisex/vozrasni", "patika_meshkuj"),
+               ("/mk/obuvki/unisex+zenski/vozrasni", "patika_femra")]},
+    {"emri": "Sport Reality", "index": "SPORTREALITY_MK", "base": "https://www.sportreality.mk",
+     "lista": [("/mk/obuvki/maski+unisex/vozrasni", "patika_meshkuj"),
+               ("/mk/obuvki/zenski+unisex/vozrasni", "patika_femra")]},
+]
+_ATTR_RE = re.compile(r'data-(product[a-z]*)="([^"]*)"')
+
+
+def _cmimi(t):
+    t = (t or "").strip().replace(".", "").replace(",", ".")
+    try:
+        return float(t)
+    except ValueError:
+        return 0.0
+
+
+def sport_produktet(cfg):
+    s = requests.Session()
+    s.headers.update({"User-Agent": ZARA_HEADERS["User-Agent"], "Accept-Language": "mk,en;q=0.8"})
+    dalja, pare = [], set()
+    for path, grupi in cfg["lista"]:
+        for faqja in range(1, 151):
+            url = f"{cfg['base']}{path}" + (f"/page-{faqja}" if faqja > 1 else "")
+            r = s.get(url, timeout=30)
+            if r.status_code == 404:
+                break
+            if r.status_code != 200:
+                raise RuntimeError(f"{cfg['emri']}: HTTP {r.status_code}")
+            pjeset = r.text.split('data-productposition="')[1:]
+            ids = re.findall(r'data-productid="([^"]+)"', r.text)
+            if not pjeset or not ids or all(f"{i}-{grupi}" in pare for i in ids):
+                break  # faqja e fundit
+            pare.update(f"{i}-{grupi}" for i in ids)
+            for pj in pjeset:
+                koka = pj[:pj.find(">")]
+                a = dict(_ATTR_RE.findall(koka))
+                cmimi, vjeter = _cmimi(a.get("productprice")), _cmimi(a.get("productprevprice"))
+                if not (0 < cmimi < vjeter) or not a.get("productid"):
+                    continue
+                href = re.search(r'href="(https?://[^"]+)"', pj)
+                img = re.search(r'(?:data-original-img|src)="(/files/[^"]+)"', pj)
+                dalja.append({
+                    "objectID": f"{a['productid']}-{grupi}",
+                    "name": html.unescape(a.get("productname") or "").strip(),
+                    "regular_price": vjeter,
+                    "final_price": cmimi,
+                    "currency": "MKD",
+                    "url": href.group(1) if href else None,
+                    "photos": {"categoryPhoto": cfg["base"] + img.group(1) if img else None},
+                    "sizes": [],
+                    "_grupi": grupi,
+                })
+            time.sleep(0.7)
     return dalja
 
 
@@ -462,11 +539,11 @@ def regjistro_grupet(g):
             g["grupet"][grupi] = str(chat["id"])
             print(f"Grupi '{grupi}' u regjistrua: {chat.get('title')} ({chat['id']})")
             tg("sendMessage", chat_id=chat["id"],
-               text=f"✅ Ky grup tash merr njoftimet për: {grupi.upper()}.\n"
+               text=f"✅ Ky grup tash merr njoftimet për: {EMRAT_GRUPEVE.get(grupi, grupi)}.\n"
                     f"Njoftimet vijnë sa herë që del diçka e re në zbritje.")
         elif cmd in ("/start", "/help", "/ndihme"):
             tg("sendMessage", chat_id=chat["id"],
-               text="Shkruaj në këtë grup njërën nga komandat:\n/femra\n/meshkuj\n/femije\n"
+               text="Shkruaj në këtë grup njërën nga komandat:\n/femra\n/meshkuj\n/femije\n/patikafemra\n/patikameshkuj\n"
                     "dhe grupi do të marrë njoftimet për atë kategori.")
 
 
@@ -547,6 +624,8 @@ def main():
     # Bershka dhe Pull&Bear: faqet e tyre i refuzojne kerkesat nga serveret e GitHub (HTTP 403),
     # prandaj jane te ndalura.
     burimet.append({"emri": "New Yorker", "index": "NEWYORKER_MK", "merr": newyorker_produktet})
+    for cfg in SPORT_DYQANE:
+        burimet.append({"emri": cfg["emri"], "index": cfg["index"], "merr": lambda cfg=cfg: sport_produktet(cfg)})
 
     for m in burimet:
         try:
@@ -579,6 +658,14 @@ def main():
             grupi = p.get("_grupi") or GRUPI_SIPAS_GJINISE.get(p.get("sex"))
             if not grupi:
                 continue
+            if grupi in ("femra", "meshkuj"):
+                kat = p.get("_kat")
+                if kat is None:  # LPP (Algolia)
+                    lista = [x for x in (p.get("categories_list") or []) if isinstance(x, str) and "," not in x]
+                    kat = " ".join(lista + [str(p.get("feature_set") or ""), str(p.get("rms_class_name") or ""),
+                                            str(p.get("rms_subclass_name") or "")])
+                if eshte_kepuce(kat):
+                    grupi = "patika_" + grupi
             n_zbritje += 1
             key = f"{m['index']}:{p['objectID']}"
             tani[key] = fin
