@@ -544,8 +544,8 @@ def main():
 
     burimet = [dict(m, merr=lambda m=m: merr_marken(m["index"])) for m in MARKAT]
     burimet.append({"emri": "Zara", "index": "ZARA_MK", "merr": zara_produktet})
-    for cfg in INDITEX:
-        burimet.append({"emri": cfg["emri"], "index": cfg["index"], "merr": lambda cfg=cfg: inditex_produktet(cfg)})
+    # Bershka dhe Pull&Bear: faqet e tyre i refuzojne kerkesat nga serveret e GitHub (HTTP 403),
+    # prandaj jane te ndalura.
     burimet.append({"emri": "New Yorker", "index": "NEWYORKER_MK", "merr": newyorker_produktet})
 
     for m in burimet:
