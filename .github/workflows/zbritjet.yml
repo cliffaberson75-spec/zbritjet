@@ -4,6 +4,15 @@ on:
   schedule:
     - cron: "17 */3 * * *"   # cdo 3 ore
   workflow_dispatch:          # butoni "Run workflow" per ta nisur me dore
+    inputs:
+      cmimi_min:
+        description: "Patika tash ne zbritje - cmimi minimal (den), bosh = asgje"
+        required: false
+        default: ""
+      cmimi_max:
+        description: "Patika tash ne zbritje - cmimi maksimal (den)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -32,6 +41,8 @@ jobs:
           CHAT_MESHKUJ: ${{ secrets.CHAT_MESHKUJ }}
           CHAT_FEMIJE: ${{ secrets.CHAT_FEMIJE }}
           ZBRITJA_MIN: ${{ secrets.ZBRITJA_MIN }}
+          CMIMI_MIN: ${{ inputs.cmimi_min }}
+          CMIMI_MAX: ${{ inputs.cmimi_max }}
         run: python zbritjet.py
 
       - name: Ruaj gjendjen
