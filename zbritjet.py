@@ -436,7 +436,7 @@ SPORT_DYQANE = [
      "lista": [("/mk/obuvki/maski+unisex/vozrasni", "patika_meshkuj"),
                ("/mk/obuvki/zenski+unisex/vozrasni", "patika_femra")]},
 ]
-_ATTR_RE = re.compile(r'data-(product[a-z]*)="([^"]*)"')
+_ATTR_RE = re.compile(r'data-(product[a-zA-Z]*)="([^"]*)"')
 
 
 def _cmimi(t):
@@ -460,7 +460,7 @@ def sport_produktet(cfg):
             if r.status_code != 200:
                 raise RuntimeError(f"{cfg['emri']}: HTTP {r.status_code}")
             pjeset = r.text.split('data-productposition="')[1:]
-            ids = re.findall(r'data-productid="([^"]+)"', r.text)
+            ids = re.findall(r'data-productid="([^"]+)"', r.text, re.I)
             if faqja == 1 and not ids:
                 titulli = re.search(r"<title>([^<]*)", r.text)
                 print(f"{cfg['emri']}: faqja pa produkte - {r.url} ({len(r.text)} bajt, "
@@ -470,8 +470,8 @@ def sport_produktet(cfg):
             pare.update(f"{i}-{grupi}" for i in ids)
             me_zbritje = 0
             for pj in pjeset:
-                koka = pj[:pj.find(">")]
-                a = dict(_ATTR_RE.findall(koka))
+                koka = pj[:pj.find("<")]  # atributet e kartes (vlerat mund te kene ">")
+                a = {k.lower(): v for k, v in _ATTR_RE.findall(koka)}
                 cmimi, vjeter = _cmimi(a.get("productprice")), _cmimi(a.get("productprevprice"))
                 if not (0 < cmimi < vjeter) or not a.get("productid"):
                     continue
@@ -490,9 +490,6 @@ def sport_produktet(cfg):
                     "_grupi": grupi,
                 })
             if not me_zbritje:
-                if faqja == 1:
-                    print(f"{cfg['emri']}: pa zbritje ne faqen 1 - {r.url} - shembull: "
-                          f"{pjeset[0][:pjeset[0].find('>')][:400]}")
                 break  # renditur sipas zbritjes: s'ka me zbritje me tutje
             time.sleep(0.7)
     return dalja
