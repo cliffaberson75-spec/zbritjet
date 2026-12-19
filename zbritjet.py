@@ -119,16 +119,17 @@ def algolia_query(index, params):
     raise RuntimeError(f"Algolia {index}: {err}")
 
 
-def merr_te_gjitha(index, numeric=None, depth=0):
+def merr_te_gjitha(index, numeric=None, depth=0, promo=True):
     """Merr te gjitha produktet ne promocion. Nese jane > 1000, i ndan sipas cmimit."""
     base = {
         "query": "",
-        "facetFilters": json.dumps(["promotion:true"]),
         "attributesToRetrieve": FUSHAT,
         "attributesToHighlight": "",
         "hitsPerPage": ALGOLIA_MAX,
         "page": 0,
     }
+    if promo:
+        base["facetFilters"] = json.dumps(["promotion:true"])
     if numeric:
         base["numericFilters"] = json.dumps(numeric)
 
@@ -148,10 +149,19 @@ def merr_te_gjitha(index, numeric=None, depth=0):
         return r.get("hits", [])
     mid = (lo + hi) // 2
     time.sleep(0.3)
-    a = merr_te_gjitha(index, [f"final_price>={lo}", f"final_price<{mid}"], depth + 1)
+    a = merr_te_gjitha(index, [f"final_price>={lo}", f"final_price<{mid}"], depth + 1, promo)
     time.sleep(0.3)
-    b = merr_te_gjitha(index, [f"final_price>={mid}", f"final_price<{hi}"], depth + 1)
+    b = merr_te_gjitha(index, [f"final_price>={mid}", f"final_price<{hi}"], depth + 1, promo)
     return a + b
+
+
+def merr_marken(index):
+    """Disa marka (Mohito, House) nuk e shenojne "promotion" - atehere merr krejt dhe krahaso cmimet."""
+    hits = merr_te_gjitha(index)
+    if not hits:
+        time.sleep(0.5)
+        hits = merr_te_gjitha(index, promo=False)
+    return hits
 
 
 # ---------------------------------------------------------------------------
@@ -361,7 +371,7 @@ def main():
     gabime = []
     grupi_i = {}
 
-    burimet = [dict(m, merr=lambda m=m: merr_te_gjitha(m["index"])) for m in MARKAT]
+    burimet = [dict(m, merr=lambda m=m: merr_marken(m["index"])) for m in MARKAT]
     burimet.append({"emri": "Zara", "index": "ZARA_MK", "merr": zara_produktet})
 
     for m in burimet:
