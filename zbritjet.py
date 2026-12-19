@@ -68,6 +68,22 @@ KEPUCE_RE = re.compile(r"обувк|чевл|чизм|патик|сандал|п
                        r"ankle boot|sandal|loafer|heel|mule|ballet|slipper|clog|espadrille|moccasin|flip.?flop", re.I)
 
 
+# Kepuce futbolli / basketbolli - nuk dergohen
+JO_SPORT_RE = re.compile(
+    r"копачк|kopa[čc]k|фудбал|fudbal|football|soccer|futsal|кошарк|ko[šs]ark|basketball|"
+    r"\b(?:FG|TF|IC|SG|AG|MG|TT|FxG|IN)\b|predator|mercurial|phantom|tiempo|\bcopa\b|crazyfast|\bf50\b|"
+    r"\bfuture\s*(?:\d|ultimate|match|play|pro)|\bultra\s*(?:\d|ultimate|match|play|pro)|\bking\s*(?:ultimate|match|pro|top)|"
+    r"lebron|giannis|freak|harden|curry|sabrina|\bdame\s*\d|\bkd\s*\d|\bja\s*\d|trae young|\bluka\s*\d|"
+    r"\bmb\.\d|lamelo|rise\s*nitro|court\s*rider|\bgt\s*cut|\bg\.?t\.?\s*jump|zoom\s*freak|"
+    # papuce, papuce plazhi / banje
+    r"папуч|slipper|flip.?flop|japank|натикач|natika[čc]|\bslides?\b|чинелк|шлапк|[šs]lapk|"
+    r"benassi|victori\s*one|adilette|crocs|\bclogs?\b|calm\s*slide|\bslide\b|leadcat|popcat|cozy|\bkazny\b", re.I)
+
+
+def eshte_sport_i_panevojshem(teksti):
+    return bool(teksti) and bool(JO_SPORT_RE.search(teksti))
+
+
 def eshte_kepuce(teksti):
     return bool(teksti) and "bootcut" not in teksti.lower() and bool(KEPUCE_RE.search(teksti))
 
@@ -493,6 +509,7 @@ def sport_produktet(cfg):
                     "photos": {"categoryPhoto": cfg["base"] + img.group(1) if img else None},
                     "sizes": [],
                     "_grupi": grupi,
+                    "_sport": f"{a.get('productcat') or ''} {a.get('productcatbread') or ''}",
                 })
             if not me_zbritje:
                 break  # renditur sipas zbritjes: s'ka me zbritje me tutje
@@ -596,7 +613,8 @@ def dergo_produktet(chat_id, produktet):
         pa_foto = [p for p in pjesa if not foto(p)]
         if len(me_foto) == 1:
             p = me_foto[0]
-            tg("sendPhoto", chat_id=chat_id, photo=foto(p), caption=caption(p), parse_mode="HTML")
+            if not tg("sendPhoto", chat_id=chat_id, photo=foto(p), caption=caption(p), parse_mode="HTML").get("ok"):
+                pa_foto.append(p)
         elif me_foto:
             media = [{"type": "photo", "media": foto(p), "caption": caption(p), "parse_mode": "HTML"}
                      for p in me_foto]
@@ -604,7 +622,9 @@ def dergo_produktet(chat_id, produktet):
             if not r.get("ok"):
                 # nese albumi deshton (p.sh. nje foto e prishur) - dergo nje nga nje
                 for p in me_foto:
-                    tg("sendPhoto", chat_id=chat_id, photo=foto(p), caption=caption(p), parse_mode="HTML")
+                    if not tg("sendPhoto", chat_id=chat_id, photo=foto(p), caption=caption(p),
+                              parse_mode="HTML").get("ok"):
+                        pa_foto.append(p)  # foto s'u ngarkua: dergo si tekst me link
                     time.sleep(3)
         for p in pa_foto:
             tg("sendMessage", chat_id=chat_id, text=caption(p), parse_mode="HTML",
@@ -680,6 +700,9 @@ def main():
                                             str(p.get("rms_subclass_name") or "")])
                 if eshte_kepuce(kat):
                     grupi = "patika_" + grupi
+            if grupi.startswith("patika_") and eshte_sport_i_panevojshem(
+                    f"{p.get('name') or ''} {p.get('_sport') or ''} {p.get('_kat') or ''}"):
+                continue
             n_zbritje += 1
             key = f"{m['index']}:{p['objectID']}"
             tani[key] = fin
