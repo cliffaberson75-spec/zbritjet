@@ -72,7 +72,12 @@ def eshte_kepuce(teksti):
     return bool(teksti) and "bootcut" not in teksti.lower() and bool(KEPUCE_RE.search(teksti))
 
 ZBRITJA_MIN = int(os.environ.get("ZBRITJA_MIN") or 0)  # p.sh. 30 = vetem mbi 30%
-MAX_PER_GRUP = int(os.environ.get("MAX_PER_GRUP") or 40)  # sa produkte me foto per grup ne nje kontrollim
+MAX_PER_GRUP = int(os.environ.get("MAX_PER_GRUP") or 40)
+
+# Nisje me dore: dergo patikat qe jane TASH ne zbritje brenda ketij cmimi (p.sh. 1000-1500)
+CMIMI_MIN = float(os.environ.get("CMIMI_MIN") or 0)
+CMIMI_MAX = float(os.environ.get("CMIMI_MAX") or 0)
+MAX_KERKESE = 100  # maksimum per grup ne nje kerkese  # sa produkte me foto per grup ne nje kontrollim
 
 STATE_FILE = Path(__file__).with_name("gjendja.json")
 
@@ -626,6 +631,7 @@ def main():
     te_reja = {k: [] for k in GRUPET}
     gabime = []
     grupi_i = {}
+    kerkuar = {"patika_femra": [], "patika_meshkuj": []}
 
     burimet = [dict(m, merr=lambda m=m: merr_marken(m["index"])) for m in MARKAT]
     burimet.append({"emri": "Zara", "index": "ZARA_MK", "merr": zara_produktet})
@@ -679,6 +685,8 @@ def main():
             tani[key] = fin
             grupi_i[key] = grupi
             vjeter = pare.get(key)
+            if CMIMI_MAX and grupi in kerkuar and CMIMI_MIN <= fin <= CMIMI_MAX:
+                kerkuar[grupi].append(dict(p, _key=key, _marka=m["emri"], _ulje_e_re=False, _zbr=zbr))
             if baze:
                 continue
             if vjeter is None or fin < vjeter:
@@ -731,6 +739,19 @@ def main():
             tg("sendMessage", chat_id=chat,
                text=f"…dhe {len(lista) - len(dergo)} produkte të tjera të reja në zbritje "
                     f"({', '.join(markat)}). Shikoni faqet e zbritjeve në web.")
+
+    if CMIMI_MAX:
+        for grupi, lista in kerkuar.items():
+            chat = g["grupet"].get(grupi)
+            if not chat:
+                continue
+            lista.sort(key=lambda p: -p["_zbr"])
+            print(f"Kerkese {int(CMIMI_MIN)}-{int(CMIMI_MAX)} MKD: {len(lista)} produkte per '{grupi}'")
+            tg("sendMessage", chat_id=chat,
+               text=f"📋 Patika në zbritje tash me çmim {int(CMIMI_MIN)}–{int(CMIMI_MAX)} den: "
+                    f"{len(lista)} gjithsej" + (f" (po dërgohen {MAX_KERKESE} me zbritjen më të madhe)"
+                                                 if len(lista) > MAX_KERKESE else ""))
+            dergo_produktet(chat, lista[:MAX_KERKESE])
 
     g["pare"] = tani
     ruaj_gjendjen(g)
