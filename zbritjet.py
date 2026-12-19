@@ -490,6 +490,9 @@ def sport_produktet(cfg):
                     "_grupi": grupi,
                 })
             if not me_zbritje:
+                if faqja == 1:
+                    print(f"{cfg['emri']}: pa zbritje ne faqen 1 - {r.url} - shembull: "
+                          f"{pjeset[0][:pjeset[0].find('>')][:400]}")
                 break  # renditur sipas zbritjes: s'ka me zbritje me tutje
             time.sleep(0.7)
     return dalja
