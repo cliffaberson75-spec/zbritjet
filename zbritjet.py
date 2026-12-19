@@ -453,7 +453,7 @@ def sport_produktet(cfg):
     dalja, pare = [], set()
     for path, grupi in cfg["lista"]:
         for faqja in range(1, 151):
-            url = f"{cfg['base']}{path}" + (f"/page-{faqja}" if faqja > 1 else "")
+            url = f"{cfg['base']}{path}" + (f"/page-{faqja}" if faqja > 1 else "") + "?sort=discountDesc&limit=48"
             r = s.get(url, timeout=30)
             if r.status_code == 404:
                 break
@@ -464,12 +464,14 @@ def sport_produktet(cfg):
             if not pjeset or not ids or all(f"{i}-{grupi}" in pare for i in ids):
                 break  # faqja e fundit
             pare.update(f"{i}-{grupi}" for i in ids)
+            me_zbritje = 0
             for pj in pjeset:
                 koka = pj[:pj.find(">")]
                 a = dict(_ATTR_RE.findall(koka))
                 cmimi, vjeter = _cmimi(a.get("productprice")), _cmimi(a.get("productprevprice"))
                 if not (0 < cmimi < vjeter) or not a.get("productid"):
                     continue
+                me_zbritje += 1
                 href = re.search(r'href="(https?://[^"]+)"', pj)
                 img = re.search(r'(?:data-original-img|src)="(/files/[^"]+)"', pj)
                 dalja.append({
@@ -483,6 +485,8 @@ def sport_produktet(cfg):
                     "sizes": [],
                     "_grupi": grupi,
                 })
+            if not me_zbritje:
+                break  # renditur sipas zbritjes: s'ka me zbritje me tutje
             time.sleep(0.7)
     return dalja
 
