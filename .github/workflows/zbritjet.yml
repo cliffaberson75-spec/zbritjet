@@ -1,0 +1,44 @@
+name: Zbritjet East Gate
+
+on:
+  schedule:
+    - cron: "17 */2 * * *"   # cdo 2 ore
+  workflow_dispatch:          # butoni "Run workflow" per ta nisur me dore
+
+permissions:
+  contents: write
+
+concurrency:
+  group: zbritjet
+  cancel-in-progress: false
+
+jobs:
+  kontrollo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install requests
+
+      - name: Kontrollo zbritjet
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_FEMRA: ${{ secrets.CHAT_FEMRA }}
+          CHAT_MESHKUJ: ${{ secrets.CHAT_MESHKUJ }}
+          CHAT_FEMIJE: ${{ secrets.CHAT_FEMIJE }}
+          ZBRITJA_MIN: ${{ secrets.ZBRITJA_MIN }}
+        run: python zbritjet.py
+
+      - name: Ruaj gjendjen
+        if: always()
+        run: |
+          git config user.name "zbritjet-bot"
+          git config user.email "zbritjet-bot@users.noreply.github.com"
+          git add gjendja.json || true
+          git diff --cached --quiet || git commit -m "Përditëso gjendjen"
+          git push || true
