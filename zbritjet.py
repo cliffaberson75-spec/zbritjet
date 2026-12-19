@@ -461,6 +461,10 @@ def sport_produktet(cfg):
                 raise RuntimeError(f"{cfg['emri']}: HTTP {r.status_code}")
             pjeset = r.text.split('data-productposition="')[1:]
             ids = re.findall(r'data-productid="([^"]+)"', r.text)
+            if faqja == 1 and not ids:
+                titulli = re.search(r"<title>([^<]*)", r.text)
+                print(f"{cfg['emri']}: faqja pa produkte - {r.url} ({len(r.text)} bajt, "
+                      f"titulli: {titulli.group(1).strip()[:80] if titulli else '-'})")
             if not pjeset or not ids or all(f"{i}-{grupi}" in pare for i in ids):
                 break  # faqja e fundit
             pare.update(f"{i}-{grupi}" for i in ids)
