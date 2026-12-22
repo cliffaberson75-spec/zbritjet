@@ -24,6 +24,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import requests
 
@@ -456,6 +457,9 @@ SPORT_DYQANE = [
     {"emri": "Sport Reality", "index": "SPORTREALITY_MK", "base": "https://www.sportreality.mk",
      "lista": [("/mk/obuvki/maski+unisex/vozrasni", "patika_meshkuj"),
                ("/mk/obuvki/zenski+unisex/vozrasni", "patika_femra")]},
+    {"emri": "Buzz", "index": "BUZZ_MK", "base": "https://www.buzzsneakers.mk",
+     "lista": [("/mk/obuvki/za-mazi+unisex/za-vozrasni", "patika_meshkuj"),
+               ("/mk/obuvki/za-zeni+unisex/za-vozrasni", "patika_femra")]},
 ]
 _ATTR_RE = re.compile(r'data-(product[a-zA-Z]*)="([^"]*)"')
 
@@ -514,6 +518,109 @@ def sport_produktet(cfg):
             if not me_zbritje:
                 break  # renditur sipas zbritjes: s'ka me zbritje me tutje
             time.sleep(0.7)
+    return dalja
+
+
+# ---------------------------------------------------------------------------
+# Office Shoes (officeshoes.mk) - faqja e listes, renditur sipas zbritjes
+# ---------------------------------------------------------------------------
+OFFICE_LISTA = [("/obuvki-maski-obuuvki/2/48/discount_desc", "patika_meshkuj"),
+                ("/obuvki-zenski-obuvki/1/48/discount_desc", "patika_femra")]
+
+
+def officeshoes_produktet():
+    s = requests.Session()
+    s.headers.update({"User-Agent": ZARA_HEADERS["User-Agent"], "Accept-Language": "mk,en;q=0.8"})
+    dalja = []
+    for path, grupi in OFFICE_LISTA:
+        # ?page=N kthen te gjitha faqet 0..N njeheresh, renditur sipas zbritjes
+        r = s.get("https://www.officeshoes.mk" + path, params={"page": 40}, timeout=90)
+        if r.status_code != 200:
+            raise RuntimeError(f"Office Shoes: HTTP {r.status_code}")
+        if True:
+            kartat = re.split(r'<article\s+id="proid-', r.text)[1:]
+            me_zbritje = 0
+            for k in kartat:
+                pid = k[:k.find('"')]
+                old = re.search(r'data-old="([\d.,]+)"', k)
+                new = re.search(r'<span class="price"[^>]*>\s*([\d.,]+)', k)
+                if not old or not new:
+                    continue
+                vjeter = _cmimi(old.group(1).replace(".", ",")) if "," not in old.group(1) else _cmimi(old.group(1))
+                cmimi = _cmimi(new.group(1))
+                if not (0 < cmimi < vjeter):
+                    continue
+                me_zbritje += 1
+                a = re.search(r'<a href="([^"]+)" title="([^"]*)" class="send-search"', k)
+                img = re.search(r'<img src="([^"]+)"[^>]*class="[^"]*product_item_img', k)
+                if not a:
+                    continue
+                dalja.append({
+                    "objectID": f"{pid}-{grupi}",
+                    "name": html.unescape(a.group(2)).strip(),
+                    "regular_price": vjeter, "final_price": cmimi, "currency": "MKD",
+                    "url": quote("https://" + a.group(1).split("://", 1)[-1], safe=":/?=&%#"),
+                    "photos": {"categoryPhoto": img.group(1) if img else None},
+                    "sizes": [], "_grupi": grupi, "_sport": a.group(1),
+                })
+            if not kartat:
+                raise RuntimeError("Office Shoes: s'u gjeten produkte")
+    return dalja
+
+
+# ---------------------------------------------------------------------------
+# Ananas (ananas.mk) - te dhenat jane brenda faqes (Next.js)
+# ---------------------------------------------------------------------------
+ANANAS_LISTA = [("/kategorii/moda/maski-obuvki", "patika_meshkuj"),
+                ("/kategorii/moda/zenski-obuvki", "patika_femra")]
+_ANANAS_MARK = 'window[Symbol.for("InstantSearchInitialResults")] = '
+
+
+def _ananas_hits(teksti):
+    i = teksti.find(_ANANAS_MARK)
+    if i < 0:
+        return [], 0
+    data, _ = json.JSONDecoder().raw_decode(teksti, i + len(_ANANAS_MARK))
+    hits, faqet = [], 1
+    for v in data.values():
+        for res in (v.get("results") or []):
+            hits.extend(res.get("hits") or [])
+            faqet = max(faqet, int(res.get("nbPages") or 1))
+    return hits, faqet
+
+
+def ananas_produktet():
+    s = requests.Session()
+    s.headers.update({"User-Agent": ZARA_HEADERS["User-Agent"], "Accept-Language": "mk,en;q=0.8"})
+    dalja = []
+    for path, grupi in ANANAS_LISTA:
+        faqet = 1
+        faqja = 0
+        while faqja < min(faqet, 40):
+            r = s.get("https://ananas.mk" + path, params={"page": faqja + 1} if faqja else None, timeout=40)
+            if r.status_code != 200:
+                raise RuntimeError(f"Ananas: HTTP {r.status_code}")
+            hits, faqet = _ananas_hits(r.text)
+            if faqja == 0 and not hits:
+                raise RuntimeError("Ananas: s'u gjeten produkte ne faqe")
+            for h in hits:
+                pr = h.get("product") or {}
+                cmimi, vjeter = float(h.get("price") or 0), float(h.get("basePrice") or 0)
+                if not (h.get("onSale") and 0 < cmimi < vjeter) or not h.get("onStock", True):
+                    continue
+                emri = pr.get("name") or ""
+                dalja.append({
+                    "objectID": f"{h.get('objectID')}-{grupi}",
+                    "name": emri,
+                    "regular_price": vjeter, "final_price": cmimi, "currency": "MKD",
+                    "url": f"https://ananas.mk/proizvod/{pr.get('slug')}/{h.get('objectID')}",
+                    "photos": {"categoryPhoto": ("https://static.ananas.rs" + pr["coverImageUrl"])
+                               if pr.get("coverImageUrl") else None},
+                    "sizes": [], "_grupi": grupi,
+                    "_sport": " ".join(pr.get("categoryNames") or []),
+                })
+            faqja += 1
+            time.sleep(0.5)
     return dalja
 
 
@@ -660,6 +767,8 @@ def main():
     burimet.append({"emri": "New Yorker", "index": "NEWYORKER_MK", "merr": newyorker_produktet})
     for cfg in SPORT_DYQANE:
         burimet.append({"emri": cfg["emri"], "index": cfg["index"], "merr": lambda cfg=cfg: sport_produktet(cfg)})
+    burimet.append({"emri": "Office Shoes", "index": "OFFICESHOES_MK", "merr": officeshoes_produktet})
+    burimet.append({"emri": "Ananas", "index": "ANANAS_MK", "merr": ananas_produktet})
 
     for m in burimet:
         try:
