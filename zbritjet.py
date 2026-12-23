@@ -267,6 +267,7 @@ def zara_produktet():
                             "url": url,
                             "photos": {"categoryPhoto": img},
                             "sizes": [],
+                            "_masat": "zara",
                             "_grupi": grupi,
                             "_kat": f"{c.get('familyName') or ''} {c.get('subfamilyName') or ''}",
                         })
@@ -512,6 +513,7 @@ def sport_produktet(cfg):
                     "url": href.group(1) if href else None,
                     "photos": {"categoryPhoto": cfg["base"] + img.group(1) if img else None},
                     "sizes": [],
+                    "_masat": "nbshop",
                     "_grupi": grupi,
                     "_sport": f"{a.get('productcat') or ''} {a.get('productcatbread') or ''}",
                 })
@@ -561,7 +563,8 @@ def officeshoes_produktet():
                     "regular_price": vjeter, "final_price": cmimi, "currency": "MKD",
                     "url": quote("https://" + a.group(1).split("://", 1)[-1], safe=":/?=&%#"),
                     "photos": {"categoryPhoto": img.group(1) if img else None},
-                    "sizes": [], "_grupi": grupi, "_sport": a.group(1),
+                    "sizes": list(dict.fromkeys(re.findall(r'name="size"\s+value="([^"]+)"', k))),
+                    "_grupi": grupi, "_sport": a.group(1),
                 })
             if not kartat:
                 raise RuntimeError("Office Shoes: s'u gjeten produkte")
@@ -616,12 +619,118 @@ def ananas_produktet():
                     "url": f"https://ananas.mk/proizvod/{pr.get('slug')}/{h.get('objectID')}",
                     "photos": {"categoryPhoto": ("https://static.ananas.rs" + pr["coverImageUrl"])
                                if pr.get("coverImageUrl") else None},
-                    "sizes": [], "_grupi": grupi,
+                    "sizes": [], "_grupi": grupi, "_masat": "ananas",
+                    "_merchant": (h.get("merchant") or {}).get("id"),
                     "_sport": " ".join(pr.get("categoryNames") or []),
                 })
             faqja += 1
             time.sleep(0.5)
     return dalja
+
+
+# ---------------------------------------------------------------------------
+# Masat / numrat - merren vetem per produktet qe dergohen
+# ---------------------------------------------------------------------------
+_HDR = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                      "Chrome/124.0 Safari/537.36", "Accept-Language": "mk,en;q=0.8"}
+_ANANAS_GQL = ("query GetVariations($groupId: String!, $merchantId: Int!) { getVariations(groupId: $groupId, "
+               "merchantId: $merchantId) { ... on ColorVariation { key items { merchantInventoryIds } } "
+               "... on TextVariation { key items { merchantInventoryIds content } } "
+               "... on MeasurementVariation { key items { merchantInventoryIds value unit } } } }")
+
+
+def _masat_zara(p):
+    url = p["url"] + ("&" if "?" in p["url"] else "?") + "ajax=true"
+    r = requests.get(url, headers=dict(ZARA_HEADERS, Accept="application/json"), timeout=20)
+    if r.status_code != 200:
+        return []
+    prod = r.json().get("product") or {}
+    colors = (prod.get("detail") or {}).get("colors") or []
+    v1 = re.search(r"v1=(\d+)", p["url"])
+    col = next((c for c in colors if v1 and str(c.get("productId")) == v1.group(1)), colors[0] if colors else {})
+    dalja = []
+    for z in col.get("sizes") or []:
+        if z.get("availability") in ("in_stock", "low_on_stock"):
+            emri = re.sub(r"^EU\s*", "", str(z.get("name") or "")).split(" (")[0].strip()
+            if emri:
+                dalja.append(emri)
+    return dalja
+
+
+def _masat_nbshop(p):
+    r = requests.get(p["url"], headers=_HDR, timeout=20)
+    i = r.text.find("product-attributes list-inline")
+    if r.status_code != 200 or i < 0:
+        return []
+    seg = r.text[i:r.text.find("</ul>", i)]
+    dalja = []
+    for li in re.split(r"<li\s", seg)[1:]:
+        klasa = re.search(r'class="([^"]*)"', li)
+        if klasa and "disabled" in klasa.group(1):
+            continue
+        m = re.search(r'class="eur-size"[^>]*>([^<]+)', li) or re.search(r'data-productsize-name="([^"]+)"', li)
+        if m and m.group(1).strip():
+            dalja.append(html.unescape(m.group(1).strip()))
+    return dalja
+
+
+def _masat_ananas(p):
+    r = requests.get(p["url"], headers=_HDR, timeout=25)
+    g = re.search(r'groupId\\?"\s*:\s*\\?"([0-9a-f-]{36})', r.text)
+    if not g or not p.get("_merchant"):
+        return []
+    r = requests.post("https://api.ananas.rs/graphql-gateway/public", timeout=20, headers={
+        "content-type": "application/json", "accept-language": "mk", "x-ananas-market": "MK"},
+        data=json.dumps({"query": _ANANAS_GQL, "operationName": "GetVariations",
+                         "variables": {"groupId": g.group(1), "merchantId": int(p["_merchant"])}}))
+    vars_ = ((r.json().get("data") or {}).get("getVariations")) or []
+    oid = int(str(p["objectID"]).split("-")[0])
+    ngjyra = None
+    for v in vars_:
+        if v.get("key") == "Color":
+            for it in v.get("items") or []:
+                if oid in (it.get("merchantInventoryIds") or []):
+                    ngjyra = set(it["merchantInventoryIds"])
+    dalja = []
+    for v in vars_:
+        if v.get("key") == "Color":
+            continue
+        for it in v.get("items") or []:
+            ids = set(it.get("merchantInventoryIds") or [])
+            if ngjyra is None or ids & ngjyra:
+                emri = it.get("content") or f"{it.get('value') or ''}{it.get('unit') or ''}"
+                if emri:
+                    dalja.append(str(emri))
+    return dalja
+
+
+_MASAT_FN = {"zara": _masat_zara, "nbshop": _masat_nbshop, "ananas": _masat_ananas}
+_RENDI = {k: i for i, k in enumerate(["XXS", "XS", "S", "M", "L", "XL", "XXL", "2XL", "XXXL", "3XL", "4XL"])}
+
+
+def _rendit_masat(masat):
+    def celesi(m):
+        t = str(m).strip().upper()
+        if t in _RENDI:
+            return (0, _RENDI[t], t)
+        n = re.match(r"(\d+(?:[.,]\d+)?)", t)
+        if n:
+            return (1, float(n.group(1).replace(",", ".")), t)
+        return (2, 0, t)
+    unike = list(dict.fromkeys(str(m).strip() for m in masat if str(m).strip()))
+    return sorted(unike, key=celesi)
+
+
+def plotso_masat(p):
+    if not p.get("sizes") and p.get("_masat") in _MASAT_FN and not DRY_RUN:
+        try:
+            p["sizes"] = _MASAT_FN[p["_masat"]](p)
+        except Exception as e:  # mos e ndal dergimin per shkak te masave
+            print(f"Masat {p.get('_marka')}: {e}")
+            p["sizes"] = []
+        time.sleep(0.3)
+    p["sizes"] = _rendit_masat(x if isinstance(x, str) else (x.get("name") if isinstance(x, dict) else str(x))
+                               for x in (p.get("sizes") or []) if x)
 
 
 # ---------------------------------------------------------------------------
@@ -690,7 +799,7 @@ def fmt(n):
 
 def caption(p):
     zbr = round(100 * (p["regular_price"] - p["final_price"]) / p["regular_price"])
-    masat = ", ".join(p.get("sizes") or [])
+    masat = "  ".join(p.get("sizes") or [])
     cur = p.get("currency") or "MKD"
     rreshtat = [
         f"🔥 <b>{html.escape(p['_marka'])}</b>  −{zbr}%",
@@ -700,7 +809,8 @@ def caption(p):
     if p.get("_ulje_e_re"):
         rreshtat[0] += "  (u ul edhe më shumë)"
     if masat:
-        rreshtat.append(f"Masat: {html.escape(masat)}")
+        etiketa = "👟 Numrat" if str(p.get("_grupi") or "").startswith("patika_") else "📏 Masat"
+        rreshtat.append(f"{etiketa}: {html.escape(masat)}")
     rreshtat.append(f'👉 <a href="{html.escape(p["url"])}">Hape produktin</a>')
     return "\n".join(rreshtat)
 
@@ -714,6 +824,8 @@ def foto(p):
 
 def dergo_produktet(chat_id, produktet):
     """Dergon ne grupe prej 10 (album), secili me pershkrimin e vet."""
+    for p in produktet:
+        plotso_masat(p)
     for i in range(0, len(produktet), 10):
         pjesa = produktet[i:i + 10]
         me_foto = [p for p in pjesa if foto(p)]
@@ -818,7 +930,7 @@ def main():
             grupi_i[key] = grupi
             vjeter = pare.get(key)
             if CMIMI_MAX and grupi in kerkuar and CMIMI_MIN <= fin <= CMIMI_MAX:
-                kerkuar[grupi].append(dict(p, _key=key, _marka=m["emri"], _ulje_e_re=False, _zbr=zbr))
+                kerkuar[grupi].append(dict(p, _key=key, _marka=m["emri"], _ulje_e_re=False, _zbr=zbr, _grupi=grupi))
             if baze:
                 continue
             if vjeter is None or fin < vjeter:
@@ -826,6 +938,7 @@ def main():
                 p["_marka"] = m["emri"]
                 p["_ulje_e_re"] = vjeter is not None
                 p["_zbr"] = zbr
+                p["_grupi"] = grupi
                 te_reja[grupi].append(p)
         if baze:
             g["burimet"].append(m["emri"])
