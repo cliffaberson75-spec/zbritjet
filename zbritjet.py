@@ -680,9 +680,13 @@ def _masat_ananas(p):
     if not g or not p.get("_merchant"):
         return []
     r = requests.post("https://api.ananas.rs/graphql-gateway/public", timeout=20, headers={
-        "content-type": "application/json", "accept-language": "mk", "x-ananas-market": "MK"},
+        "content-type": "application/json", "accept-language": "mk", "x-ananas-market": "MK",
+        "x-source-app": "ananas-customer-app-v2/v2.20.2", "origin": "https://ananas.mk",
+        "referer": "https://ananas.mk/", "user-agent": _HDR["User-Agent"], "accept": "*/*"},
         data=json.dumps({"query": _ANANAS_GQL, "operationName": "GetVariations",
                          "variables": {"groupId": g.group(1), "merchantId": int(p["_merchant"])}}))
+    if r.status_code != 200 or not r.text.lstrip().startswith("{"):
+        raise RuntimeError(f"GraphQL HTTP {r.status_code}: {r.text[:120]!r}")
     vars_ = ((r.json().get("data") or {}).get("getVariations")) or []
     oid = int(str(p["objectID"]).split("-")[0])
     ngjyra = None
