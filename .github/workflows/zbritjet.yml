@@ -2,7 +2,7 @@ name: Zbritjet East Gate
 
 on:
   schedule:
-    - cron: "17 */3 * * *"   # cdo 3 ore
+    - cron: "*/15 * * * *"    # cdo 15 minuta
   workflow_dispatch:          # butoni "Run workflow" per ta nisur me dore
     inputs:
       cmimi_min:
